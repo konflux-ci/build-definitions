@@ -1,0 +1,625 @@
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: oci-copy-oci-ta
+  annotations:
+    tekton.dev/pipelines.minVersion: 0.12.1
+    tekton.dev/tags: image-build, konflux
+  labels:
+    app.kubernetes.io/version: 0.2.3
+    build.appstudio.redhat.com/build_type: oci-copy
+spec:
+  description: |-
+    Copy content from arbitrary urls into the OCI registry. Downloads and pushes files in parallel
+    (PARALLEL_JOBS, default 8). Requires disk space for concurrent downloads (e.g., 8 x 10GB = 80GB).
+  params:
+    - name: AWS_SECRET_NAME
+      description: 'Name of a secret which will be made available to the build
+        for downloading from Amazon S3 or S3-compatible storage using AWS
+        CLI with parallel multipart transfers. If specified, this will take
+        precedence over BEARER_TOKEN_SECRET_NAME. The secret must contain
+        two keys: `aws_access_key_id` and `aws_secret_access_key`.'
+      type: string
+      default: does-not-exist
+    - name: BEARER_TOKEN_SECRET_NAME
+      description: Name of a secret which will be made available to the build
+        as an Authorization header. Note, the token will be sent to all servers
+        found in the oci-copy.yaml file. If you do not wish to send the token
+        to all servers, different taskruns and therefore different oci artifacts
+        must be used.
+      type: string
+      default: does-not-exist
+    - name: IMAGE
+      description: Reference of the image we will push
+      type: string
+    - name: IMAGE_EXPIRES_AFTER
+      description: Delete image tag after specified time. Empty means to keep
+        the image tag. Time values could be something like 1h, 2d, 3w for
+        hours, days, and weeks, respectively.
+      type: string
+      default: ""
+    - name: OCI_COPY_FILE
+      description: Path to the oci copy file.
+      type: string
+      default: ./oci-copy.yaml
+    - name: PARALLEL_JOBS
+      description: Number of files to download/push in parallel.
+      type: string
+      default: "8"
+    - name: SBOM_TYPE
+      description: 'Select the SBOM format to generate. Valid values: spdx,
+        cyclonedx.'
+      type: string
+      default: spdx
+    - name: SOURCE_ARTIFACT
+      description: The Trusted Artifact URI pointing to the artifact with
+        the application source code.
+      type: string
+  results:
+    - name: IMAGE_DIGEST
+      description: Digest of the artifact just pushed
+    - name: IMAGE_REF
+      description: Image reference of the built image
+    - name: IMAGE_URL
+      description: Repository where the artifact was pushed
+    - name: SBOM_BLOB_URL
+      description: Link to the SBOM blob pushed to the registry.
+  volumes:
+    - name: oci-copy-scratch
+      emptyDir: {}
+    - name: varlibcontainers
+      emptyDir: {}
+    - name: workdir
+      emptyDir: {}
+  stepTemplate:
+    env:
+      - name: IMAGE
+        value: $(params.IMAGE)
+      - name: MOBSTER_OCI_COPY_FILE_PATH
+        value: /var/oci-copy-scratch/oci-copy-clean.yaml
+      - name: OCI_COPY_FILE
+        value: $(params.OCI_COPY_FILE)
+      - name: PARALLEL_JOBS
+        value: $(params.PARALLEL_JOBS)
+      - name: SBOM_TYPE
+        value: $(params.SBOM_TYPE)
+    imagePullPolicy: IfNotPresent
+    volumeMounts:
+      - mountPath: /var/oci-copy-scratch
+        name: oci-copy-scratch
+      - mountPath: /var/workdir
+        name: workdir
+  steps:
+    - name: use-trusted-artifact
+      image: quay.io/konflux-ci/build-trusted-artifacts:latest@sha256:7b4f5bbf8b8aa663beaf18bfef4fd16ba1cb5ce846d1fc776a64b312c52ee28c
+      args:
+        - use
+        - $(params.SOURCE_ARTIFACT)=/var/workdir/source
+    - name: prepare
+      image: quay.io/konflux-ci/task-runner:1.8.1@sha256:b9ef0479b57a494368a12a02886c650314c9ac7391c6228f21065865aab71c9e
+      workingDir: /var/workdir
+      script: |
+        #!/bin/bash
+        set -eu
+        set -o pipefail
+
+        oci_copy_file_path="$(pwd)/source/$OCI_COPY_FILE"
+
+        mkdir -p "/var/workdir/vars/"
+
+        for entry in $(cat $oci_copy_file_path | yq '.artifacts[] | @json | @base64'); do
+          entry=$(echo $entry | base64 -d)
+          source=$(echo $entry | yq .source)
+          filename=$(echo $entry | yq .filename)
+          artifact_type=$(echo $entry | yq .type)
+          artifact_digest=$(echo $entry | yq .sha256sum)
+          varfile="${filename//\//-}"
+
+          {
+            echo "declare OCI_SOURCE=${source}"
+            echo "declare OCI_FILENAME=${filename}"
+            echo "declare OCI_ARTIFACT_TYPE=${artifact_type}"
+            echo "declare OCI_ARTIFACT_DIGEST=${artifact_digest}"
+            echo "declare -a OCI_EXTRA_HEADERS=()"
+          } >"/var/workdir/vars/$varfile"
+
+          while IFS= read -r extra_header; do
+            printf -v quoted_header '%q' "$extra_header"
+            echo "OCI_EXTRA_HEADERS+=( ${quoted_header} )" >>"/var/workdir/vars/$varfile"
+          done < <(printf '%s' "$entry" | yq -r '.extra_headers // [] | .[]')
+
+          echo "Wrote /var/workdir/vars/$varfile"
+        done
+      computeResources:
+        limits:
+          memory: 64Mi
+        requests:
+          cpu: 50m
+          memory: 64Mi
+    - name: oci-copy
+      image: quay.io/konflux-ci/task-runner:1.8.1@sha256:b9ef0479b57a494368a12a02886c650314c9ac7391c6228f21065865aab71c9e
+      workingDir: /var/workdir
+      volumeMounts:
+        - mountPath: /var/lib/containers
+          name: varlibcontainers
+      env:
+        - name: BEARER_TOKEN
+          valueFrom:
+            secretKeyRef:
+              key: token
+              name: $(params.BEARER_TOKEN_SECRET_NAME)
+              optional: true
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom:
+            secretKeyRef:
+              key: aws_access_key_id
+              name: $(params.AWS_SECRET_NAME)
+              optional: true
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              key: aws_secret_access_key
+              name: $(params.AWS_SECRET_NAME)
+              optional: true
+      script: |
+        #!/bin/bash
+        set -euo pipefail
+
+        # Set HF_TOKEN for HuggingFace CLI authentication
+        export HF_TOKEN="${BEARER_TOKEN:-}"
+
+        # S3 transfer settings optimized for parallel multipart downloads
+        MAX_CONCURRENT=50
+        MULTIPART_THRESHOLD="64MB"
+        MULTIPART_CHUNKSIZE="16MB"
+
+        # Use NVMe-backed emptyDir for downloads (faster than workspace PVC)
+        export DOWNLOAD_DIR="/var/lib/containers/downloads"
+        mkdir -p "$DOWNLOAD_DIR"
+
+        # Configure AWS CLI once (avoid race condition in parallel downloads)
+        mkdir -p ~/.aws
+        printf '%s\n' \
+          "[default]" \
+          "s3 =" \
+          "  max_concurrent_requests = ${MAX_CONCURRENT}" \
+          "  multipart_threshold = ${MULTIPART_THRESHOLD}" \
+          "  multipart_chunksize = ${MULTIPART_CHUNKSIZE}" \
+          >~/.aws/config
+
+        # Worker function: check if blob exists in registry
+        check_blob_exists() {
+          local varfile="$1"
+          # shellcheck source=/dev/null
+          source "$varfile"
+          oras blob fetch --registry-config auth.json --descriptor "${REPO}@sha256:${OCI_ARTIFACT_DIGEST}" &>/dev/null
+        }
+
+        # Worker function: download and verify a file
+        download_file() {
+          local varfile="$1"
+          # shellcheck source=/dev/null
+          source "$varfile"
+          local dlpath="${DOWNLOAD_DIR}/${OCI_FILENAME}"
+          echo "[DL] Downloading ${OCI_FILENAME}..."
+          if ! download "$OCI_SOURCE" "$dlpath"; then
+            echo "[DL] ERROR: Failed to download ${OCI_FILENAME}"
+            exit 1
+          fi
+          if ! echo "$OCI_ARTIFACT_DIGEST  $dlpath" | sha256sum --check --quiet; then
+            echo "[DL] ERROR: Checksum mismatch for ${OCI_FILENAME}"
+            exit 1
+          fi
+          echo "[DL] Downloaded ${OCI_FILENAME} [OK]"
+        }
+
+        # Worker function: push blob to registry
+        push_file() {
+          local varfile="$1"
+          # shellcheck source=/dev/null
+          source "$varfile"
+          local dlpath="${DOWNLOAD_DIR}/${OCI_FILENAME}"
+          echo "[PUSH] Pushing ${OCI_FILENAME}..."
+          if ! retry oras blob push --registry-config auth.json "${REPO}" --media-type "${OCI_ARTIFACT_TYPE}" "$dlpath"; then
+            echo "[PUSH] ERROR: Failed to push ${OCI_FILENAME}"
+            exit 1
+          fi
+          echo "[PUSH] Pushed ${OCI_FILENAME} [OK]"
+        }
+
+        # Worker function: fetch and annotate descriptor
+        fetch_descriptor() {
+          local varfile="$1"
+          local idx="$2"
+          # shellcheck source=/dev/null
+          source "$varfile"
+          local desc_file="${DOWNLOAD_DIR}/desc_${idx}.json"
+          echo "[DESC] Fetching descriptor for ${OCI_FILENAME}..."
+          if ! retry oras blob fetch --registry-config auth.json --descriptor "${REPO}@sha256:${OCI_ARTIFACT_DIGEST}" >"$desc_file"; then
+            echo "[DESC] ERROR: Failed to fetch descriptor for ${OCI_FILENAME}"
+            exit 1
+          fi
+          if [ ! -s "$desc_file" ]; then
+            echo "[DESC] ERROR: Empty descriptor file for ${OCI_FILENAME}"
+            exit 1
+          fi
+          OCI_ARTIFACT_TYPE="$OCI_ARTIFACT_TYPE" yq -oj -i '.mediaType = env(OCI_ARTIFACT_TYPE)' "$desc_file"
+          OCI_FILENAME="$OCI_FILENAME" yq -oj -i '.annotations."org.opencontainers.image.title" = env(OCI_FILENAME)' "$desc_file"
+          echo "[DESC] Fetched descriptor for ${OCI_FILENAME} [OK]"
+        }
+
+        download() {
+          local url="$1"
+          local file="$2"
+          local extra_header
+          local -a curl_args=(--fail --silent --show-error)
+
+          if [ "${#OCI_EXTRA_HEADERS[@]}" -gt 0 ]; then
+            for extra_header in "${OCI_EXTRA_HEADERS[@]}"; do
+              curl_args+=(-H "$extra_header")
+            done
+          fi
+
+          local directory
+          directory=$(dirname "${file}")
+          echo "Found directory of ${file} to be ${directory}"
+          if [ ! -d "${directory}" ]; then
+            echo "Found that directory ${directory} does not exist. Creating."
+            mkdir -p "${directory}"
+          fi
+
+          if [[ "$url" == https://huggingface.co/* ]]; then
+            local hf_path="${url#https://huggingface.co/}"
+            if [[ "$(echo "$hf_path" | cut -d/ -f3)" != "resolve" ]]; then
+              echo "ERROR: Unsupported HuggingFace URL format (expected /resolve/ in path): $url" >&2
+              return 1
+            fi
+            local repo_id
+            repo_id="$(echo "$hf_path" | cut -d/ -f1-2)"
+            local hf_file
+            hf_file="$(echo "$hf_path" | cut -d/ -f5-)"
+            local hf_ref
+            hf_ref="$(echo "$hf_path" | cut -d/ -f4)"
+            local expected_filename="${file#"${DOWNLOAD_DIR}/"}"
+            if [[ "$hf_file" != "$expected_filename" ]]; then
+              echo "ERROR: HuggingFace filename '${hf_file}' does not match expected '${expected_filename}'" >&2
+              return 1
+            fi
+
+            local hf_cmd=""
+            if command -v hf &>/dev/null; then
+              hf_cmd="hf"
+            elif command -v huggingface-cli &>/dev/null; then
+              hf_cmd="huggingface-cli"
+            fi
+
+            if [ -n "$hf_cmd" ]; then
+              echo "Detected HuggingFace URL: repo=${repo_id} ref=${hf_ref} file=${hf_file} (using ${hf_cmd})"
+              "$hf_cmd" download "$repo_id" "$hf_file" \
+                --revision "$hf_ref" \
+                --local-dir "${DOWNLOAD_DIR}"
+              return
+            fi
+
+            echo "HuggingFace URL detected but no HF CLI found, falling back to curl"
+            if [ -n "${BEARER_TOKEN:-}" ]; then
+              curl "${curl_args[@]}" -H "Authorization: Bearer ${BEARER_TOKEN}" --location "$url" -o "$file"
+            else
+              curl "${curl_args[@]}" --location "$url" -o "$file"
+            fi
+            return
+          fi
+
+          if [ -n "${AWS_ACCESS_KEY_ID:-}" ] && [ -n "${AWS_SECRET_ACCESS_KEY:-}" ]; then
+            echo "Found both aws credentials secret with both aws_access_key_id and aws_secret_access_key. Assuming S3 bucket"
+
+            # Extract host and path from URL
+            local host path
+            host=$(echo -n "$url" | awk -F '/' '{print $3}')
+            path=$(echo "$url" | cut -d/ -f4-)
+
+            echo "Parsing S3 URL - Host: ${host}, Path: ${path}"
+
+            local endpoint_url="" bucket="" region="" s3_uri="" key=""
+
+            if [[ "$host" == *.s3.*.amazonaws.com ]]; then
+              # AWS virtual-hosted-style: bucket.s3.region.amazonaws.com/key
+              bucket=$(echo "$host" | cut -d. -f1)
+              region=$(echo "$host" | cut -d. -f3)
+              s3_uri="s3://${bucket}/${path}"
+              echo "Detected AWS virtual-hosted style URL"
+            elif [[ "$host" == s3.*.amazonaws.com ]]; then
+              # AWS path-style: s3.region.amazonaws.com/bucket/key
+              region=$(echo "$host" | cut -d. -f2)
+              bucket=$(echo "$path" | cut -d/ -f1)
+              key=$(echo "$path" | cut -d/ -f2-)
+              s3_uri="s3://${bucket}/${key}"
+              echo "Detected AWS path-style URL"
+            elif [[ "$host" == *.s3.*.cloud-object-storage.appdomain.cloud ]]; then
+              # IBM Cloud COS virtual-hosted: bucket.s3.region.cloud-object-storage.appdomain.cloud/key
+              bucket=$(echo "$host" | cut -d. -f1)
+              region=$(echo "$host" | cut -d. -f3)
+              s3_uri="s3://${bucket}/${path}"
+              endpoint_url="https://s3.${region}.cloud-object-storage.appdomain.cloud"
+              echo "Detected IBM Cloud COS virtual-hosted style URL"
+            elif [[ "$host" == s3.*.cloud-object-storage.appdomain.cloud ]]; then
+              # IBM Cloud COS path-style: s3.region.cloud-object-storage.appdomain.cloud/bucket/key
+              region=$(echo "$host" | cut -d. -f2)
+              bucket=$(echo "$path" | cut -d/ -f1)
+              key=$(echo "$path" | cut -d/ -f2-)
+              s3_uri="s3://${bucket}/${key}"
+              endpoint_url="https://${host}"
+              echo "Detected IBM Cloud COS path-style URL"
+            elif [[ "$host" == *s3* ]] || [[ "$host" == *minio* ]] || [[ "$host" == *storage* ]]; then
+              # Generic S3-compatible storage: host/bucket/key
+              bucket=$(echo "$path" | cut -d/ -f1)
+              key=$(echo "$path" | cut -d/ -f2-)
+              s3_uri="s3://${bucket}/${key}"
+              endpoint_url="https://${host}"
+              echo "Detected generic S3-compatible storage URL"
+            else
+              # URL doesn't look like S3, fall back to curl
+              echo "URL doesn't match known S3 patterns, falling back to curl"
+              curl "${curl_args[@]}" --location "$url" -o "$file"
+              return
+            fi
+
+            echo "S3 URI: ${s3_uri}, Bucket: ${bucket}, Region: ${region:-auto}"
+            [ -n "${endpoint_url}" ] && echo "Endpoint URL: ${endpoint_url}"
+
+            if ! command -v aws &>/dev/null; then
+              echo "ERROR: AWS CLI is required for S3 downloads but was not found"
+              exit 1
+            fi
+
+            echo "Using AWS CLI for download with parallel multipart transfers"
+            if [ -n "${endpoint_url}" ]; then
+              aws s3 cp --only-show-errors --endpoint-url "${endpoint_url}" "${s3_uri}" "${file}"
+            else
+              aws s3 cp --only-show-errors "${s3_uri}" "${file}"
+            fi
+          elif [ -n "${BEARER_TOKEN:-}" ]; then
+            echo "Found bearer token. Using it for authentication."
+            curl "${curl_args[@]}" -H "Authorization: Bearer ${BEARER_TOKEN}" --location "$url" -o "$file"
+          else
+            curl "${curl_args[@]}" --location "$url" -o "$file"
+          fi
+        }
+
+        set -u
+
+        echo "Selecting auth for $IMAGE"
+        select-oci-auth $IMAGE >auth.json
+
+        echo "Extracting artifact_type"
+        ARTIFACT_TYPE=$(cat "$(pwd)/source/$OCI_COPY_FILE" | yq '.artifact_type')
+
+        export REPO=${IMAGE%:*}
+        echo "Found that ${REPO} is the repository for ${IMAGE}"
+
+        cat >artifact-manifest.json <<EOL
+        {
+          "schemaVersion": 2,
+          "mediaType": "application/vnd.oci.image.manifest.v1+json",
+          "artifactType": "${ARTIFACT_TYPE}",
+          "config": {
+            "mediaType": "application/vnd.oci.empty.v1+json",
+            "digest": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "size": 2,
+            "data": "e30="
+          },
+          "layers": [],
+          "annotations": {
+            "org.opencontainers.image.created": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          }
+        }
+        EOL
+
+        echo "Ensuring that the empty blob exists, for the image manifest config."
+        if ! echo -n "{}" | retry oras blob push \
+          --registry-config auth.json \
+          ${REPO}@sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a \
+          --media-type application/vnd.oci.empty.v1+json --size 2 -; then
+          echo "Failed to push empty blob to registry"
+          exit 1
+        fi
+
+        # Validate PARALLEL_JOBS
+        if ! [[ "$PARALLEL_JOBS" =~ ^[1-9][0-9]*$ ]]; then
+          echo "ERROR: PARALLEL_JOBS must be a positive integer, got: $PARALLEL_JOBS"
+          exit 1
+        fi
+
+        # Collect all varfiles
+        shopt -s nullglob
+        ALL_VARFILES=("/var/workdir"/vars/*)
+        shopt -u nullglob
+        TOTAL=${#ALL_VARFILES[@]}
+
+        if [ "$TOTAL" -eq 0 ]; then
+          echo "No artifacts to process"
+        else
+          echo "Processing $TOTAL files in batches of $PARALLEL_JOBS"
+        fi
+
+        for ((batch = 0; batch < TOTAL; batch += PARALLEL_JOBS)); do
+          BATCH_END=$((batch + PARALLEL_JOBS))
+          [ "$BATCH_END" -gt "$TOTAL" ] && BATCH_END=$TOTAL
+
+          echo "=== Batch $((batch / PARALLEL_JOBS + 1)): files $batch-$((BATCH_END - 1)) ==="
+
+          # Check which files need processing (parallel existence checks)
+          declare -a TO_PROCESS=()
+          declare -a CHECK_RESULTS=()
+          PIDS=()
+          for ((i = batch; i < BATCH_END; i++)); do
+            (check_blob_exists "${ALL_VARFILES[$i]}") &
+            PIDS+=("$!")
+            CHECK_RESULTS+=("$i")
+          done
+
+          for idx in "${!PIDS[@]}"; do
+            i="${CHECK_RESULTS[$idx]}"
+            # shellcheck source=/dev/null
+            source "${ALL_VARFILES[$i]}"
+            if wait "${PIDS[$idx]}"; then
+              echo "Blob ${OCI_FILENAME} exists, skipping"
+            else
+              TO_PROCESS+=("${ALL_VARFILES[$i]}")
+            fi
+          done
+
+          # Phase 1: Parallel downloads
+          if [ ${#TO_PROCESS[@]} -gt 0 ]; then
+            echo "--- Downloading ${#TO_PROCESS[@]} files ---"
+            declare -A PID_TO_FILE=()
+            for varfile in "${TO_PROCESS[@]}"; do
+              (download_file "$varfile") &
+              PID_TO_FILE[$!]="$varfile"
+            done
+            FAILED=0
+            for pid in "${!PID_TO_FILE[@]}"; do
+              if ! wait "$pid"; then
+                # shellcheck source=/dev/null
+                source "${PID_TO_FILE[$pid]}"
+                echo "ERROR: Download failed for ${OCI_FILENAME}"
+                FAILED=1
+              fi
+            done
+            [ $FAILED -eq 1 ] && exit 1
+
+            # Phase 2: Parallel pushes
+            echo "--- Pushing ${#TO_PROCESS[@]} files ---"
+            PID_TO_FILE=()
+            for varfile in "${TO_PROCESS[@]}"; do
+              (push_file "$varfile") &
+              PID_TO_FILE[$!]="$varfile"
+            done
+            FAILED=0
+            for pid in "${!PID_TO_FILE[@]}"; do
+              if ! wait "$pid"; then
+                # shellcheck source=/dev/null
+                source "${PID_TO_FILE[$pid]}"
+                echo "ERROR: Push failed for ${OCI_FILENAME}"
+                FAILED=1
+              fi
+            done
+            [ $FAILED -eq 1 ] && exit 1
+
+            # Cleanup
+            for varfile in "${TO_PROCESS[@]}"; do
+              # shellcheck source=/dev/null
+              source "$varfile"
+              rm -f "${DOWNLOAD_DIR}/${OCI_FILENAME}"
+            done
+          fi
+
+          # Fetch descriptors in parallel
+          echo "--- Fetching descriptors ---"
+          declare -A PID_TO_FILE=()
+          for ((i = batch; i < BATCH_END; i++)); do
+            (fetch_descriptor "${ALL_VARFILES[$i]}" "$i") &
+            PID_TO_FILE[$!]="${ALL_VARFILES[$i]}"
+          done
+          FAILED=0
+          for pid in "${!PID_TO_FILE[@]}"; do
+            if ! wait "$pid"; then
+              # shellcheck source=/dev/null
+              source "${PID_TO_FILE[$pid]}"
+              echo "ERROR: Descriptor fetch failed for ${OCI_FILENAME}"
+              FAILED=1
+            fi
+          done
+          [ $FAILED -eq 1 ] && exit 1
+
+          # Append to manifest (sequential - file writes not parallelizable)
+          for ((i = batch; i < BATCH_END; i++)); do
+            yq -oj -i ".layers += $(cat "${DOWNLOAD_DIR}/desc_${i}.json")" artifact-manifest.json
+            rm -f "${DOWNLOAD_DIR}/desc_${i}.json"
+          done
+
+          unset TO_PROCESS PIDS PID_TO_FILE CHECK_RESULTS FAILED
+        done
+
+        echo "Pushing complete artifact manifest to ${IMAGE}"
+        if ! retry oras manifest push --registry-config auth.json "${IMAGE}" artifact-manifest.json; then
+          echo "Failed to push complete artifact manifest to ${IMAGE}"
+          exit 1
+        fi
+
+        if ! RESULTING_DIGEST=$(retry oras resolve --registry-config auth.json "${IMAGE}"); then
+          echo "Failed to get digest for ${IMAGE} from registry"
+          exit 1
+        fi
+        echo -n "$RESULTING_DIGEST" | tee "$(results.IMAGE_DIGEST.path)"
+        echo -n "$IMAGE" | tee "$(results.IMAGE_URL.path)"
+        echo -n "${IMAGE}@${RESULTING_DIGEST}" >"$(results.IMAGE_REF.path)"
+
+        # Mobster does not support extra_headers; create a clean copy for SBOM generation.
+        OCI_COPY_FILE_PATH="$(pwd)/source/$OCI_COPY_FILE"
+        yq 'del(.artifacts[].extra_headers)' "$OCI_COPY_FILE_PATH" >"$MOBSTER_OCI_COPY_FILE_PATH"
+      computeResources:
+        limits:
+          memory: 4Gi
+        requests:
+          cpu: "2"
+          memory: 4Gi
+      securityContext:
+        capabilities:
+          add:
+            - SETFCAP
+    - name: sbom-generate
+      image: quay.io/konflux-ci/mobster:1.2.1-1782136886@sha256:1374bc35c71781987cce00ef5efe2be42923f83def19b60a570e947189b90d15
+      workingDir: /var/workdir
+      script: |
+        #!/bin/bash
+        set -euo pipefail
+
+        IMAGE_URL=$(cat "$(results.IMAGE_URL.path)")
+        IMAGE_DIGEST=$(cat "$(results.IMAGE_DIGEST.path)")
+        mobster generate \
+          --output sbom.json \
+          oci-artifact \
+          --oci-copy-yaml "$MOBSTER_OCI_COPY_FILE_PATH" \
+          --image-pullspec "$IMAGE_URL" \
+          --image-digest "$IMAGE_DIGEST" \
+          --sbom-type "$SBOM_TYPE"
+      computeResources:
+        limits:
+          memory: 64Mi
+        requests:
+          cpu: 50m
+          memory: 64Mi
+    - name: upload-sbom
+      image: quay.io/konflux-ci/task-runner:1.8.1@sha256:b9ef0479b57a494368a12a02886c650314c9ac7391c6228f21065865aab71c9e
+      workingDir: /var/workdir
+      script: |
+        # Pre-select the correct credentials to work around cosign not supporting the containers-auth.json spec
+        mkdir -p /tmp/auth && select-oci-auth "$(cat "$(results.IMAGE_REF.path)")" >/tmp/auth/config.json
+        DOCKER_CONFIG=/tmp/auth cosign attach sbom --sbom sbom.json --type "$SBOM_TYPE" "$(cat "$(results.IMAGE_REF.path)")"
+      computeResources:
+        limits:
+          memory: 64Mi
+        requests:
+          cpu: 50m
+          memory: 64Mi
+      securityContext:
+        runAsNonRoot: false
+        runAsUser: 0
+    - name: report-sbom-url
+      image: quay.io/konflux-ci/task-runner:1.8.1@sha256:b9ef0479b57a494368a12a02886c650314c9ac7391c6228f21065865aab71c9e
+      workingDir: /var/workdir
+      script: |
+        #!/bin/bash
+        REPO=${IMAGE%:*}
+        echo "Found that ${REPO} is the repository for ${IMAGE}"
+        SBOM_DIGEST=$(sha256sum sbom.json | awk '{ print $1 }')
+        echo "Found that ${SBOM_DIGEST} is the SBOM digest"
+        echo -n "${REPO}@sha256:${SBOM_DIGEST}" | tee $(results.SBOM_BLOB_URL.path)
+      computeResources:
+        limits:
+          memory: 64Mi
+        requests:
+          cpu: 50m
+          memory: 64Mi

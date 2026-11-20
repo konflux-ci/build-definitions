@@ -1,0 +1,137 @@
+apiVersion: tekton.dev/v1alpha1
+kind: StepAction
+metadata:
+  name: eaas-create-ephemeral-cluster-hypershift-aws
+spec:
+  description: >-
+    This StepAction provisions an ephemeral cluster using Hypershift with 3 worker nodes in AWS.
+    It does so by creating a ClusterTemplateInstance in a space on an EaaS cluster.
+  image: quay.io/konflux-ci/task-runner:1.5.0@sha256:200019314a50be5b6dd06f362c794c92a700583a522c5eee9a41e3eab7f706c5
+  params:
+    - name: eaasSpaceSecretRef
+      type: string
+      description: Name of a secret containing credentials for accessing an EaaS space.
+    - name: version
+      type: string
+      description: >-
+        The version of OpenShift to install. Container images will be pulled from:
+        `quay.io/openshift-release-dev/ocp-release:${version}-multi`.
+    - name: instanceType
+      type: string
+      default: m6g.large
+      description: >-
+        AWS EC2 instance type for worker nodes.
+        Supported values: `m5.large`, `m5.xlarge`, `m5.2xlarge`, `m6g.large`, `m6g.xlarge`, `m6g.2xlarge`
+    - name: insecureSkipTLSVerify
+      type: string
+      default: "false"
+      description: >-
+        Skip TLS verification when accessing the EaaS hub cluster.
+        This should not be set to "true" in a production environment.
+    - name: timeout
+      type: string
+      default: 30m
+      description: How long to wait for cluster provisioning to complete.
+    - name: imageContentSources
+      type: string
+      default: ""
+      description: >-
+        Alternate registry information containing a list of sources and their mirrors in yaml format.
+        See: https://hypershift-docs.netlify.app/how-to/disconnected/image-content-sources
+    - name: imageContentSourcesFile
+      type: string
+      default: ""
+      description: >-
+        Absolute or workspace path to a file containing a list of sources and their mirrors in yaml format.
+        If set, this takes precedence over the inline imageContentSources string.
+    - name: fips
+      type: string
+      default: "false"
+      description: Enable FIPS mode for the cluster.
+  results:
+    - name: clusterName
+      description: The name of the generated ClusterTemplateInstance resource.
+  env:
+    - name: INSTANCE_TYPE
+      value: "$(params.instanceType)"
+    - name: VERSION
+      value: "$(params.version)"
+    - name: KUBECONFIG
+      value: /tmp/kubeconfig
+    - name: KUBECONFIG_VALUE
+      valueFrom:
+        secretKeyRef:
+          name: $(params.eaasSpaceSecretRef)
+          key: kubeconfig
+    - name: INSECURE_SKIP_TLS_VERIFY
+      value: "$(params.insecureSkipTLSVerify)"
+    - name: TIMEOUT
+      value: "$(params.timeout)"
+    - name: IMAGE_CONTENT_SOURCES
+      value: "$(params.imageContentSources)"
+    - name: IMAGE_CONTENT_SOURCES_FILE
+      value: "$(params.imageContentSourcesFile)"
+    - name: TENANT
+      value: "$(context.taskRun.namespace)"
+    - name: FIPS
+      value: "$(params.fips)"
+  script: |
+    #!/bin/bash
+    set -eo pipefail
+
+    # Resolve imageContentSources from file (if provided) or fallback to inline string
+    ICS_VALUE=""
+    if [[ -n "$IMAGE_CONTENT_SOURCES_FILE" ]]; then
+      if [[ -f "$IMAGE_CONTENT_SOURCES_FILE" ]]; then
+        ICS_VALUE="$(cat "$IMAGE_CONTENT_SOURCES_FILE")"
+        echo "Using imageContentSources from file: $IMAGE_CONTENT_SOURCES_FILE"
+      else
+        echo "ERROR: imageContentSourcesFile was provided but file not found: $IMAGE_CONTENT_SOURCES_FILE" >&2
+        exit 1
+      fi
+    elif [[ -n "$IMAGE_CONTENT_SOURCES" ]]; then
+      ICS_VALUE="$IMAGE_CONTENT_SOURCES"
+      echo "Using inline imageContentSources param"
+    fi
+
+    export ICS_VALUE
+
+    cat <<EOF > cti.yaml
+    ---
+    apiVersion: clustertemplate.openshift.io/v1alpha1
+    kind: ClusterTemplateInstance
+    metadata:
+      generateName: cluster-
+      labels:
+        eaas.konflux-ci.dev/tenant: $TENANT
+    spec:
+      clusterTemplateRef: hypershift-aws-cluster
+      parameters: []
+    EOF
+
+    yq -i '.spec.parameters += {"name": "instanceType", "value": strenv(INSTANCE_TYPE)}' cti.yaml
+    yq -i '.spec.parameters += {"name": "version", "value": strenv(VERSION)}' cti.yaml
+    yq -i '.spec.parameters += {"name": "timeout", "value": strenv(TIMEOUT)}' cti.yaml
+    yq -i '.spec.parameters += {"name": "imageContentSources", "value": strenv(ICS_VALUE)}' cti.yaml
+    yq -i '.spec.parameters += {"name": "fips", "value": strenv(FIPS)}' cti.yaml
+
+    echo "Creating the following resource:"
+    cat cti.yaml
+
+    trap 'rm -f "$KUBECONFIG"' EXIT
+    echo "$KUBECONFIG_VALUE" > $KUBECONFIG
+
+    KUBECTL=(kubectl --insecure-skip-tls-verify="$INSECURE_SKIP_TLS_VERIFY")
+    CTI_NAME=$("${KUBECTL[@]}" create -f cti.yaml -o=jsonpath='{.metadata.name}')
+    echo "Created ClusterTemplateInstance $CTI_NAME"
+    echo -n $CTI_NAME > $(step.results.clusterName.path)
+
+    echo "Waiting for ClusterTemplateInstance to be ready ($TIMEOUT timeout)"
+    if "${KUBECTL[@]}" wait cti "$CTI_NAME" --for=jsonpath='{.status.phase}'=Ready --timeout="$TIMEOUT"; then
+      echo "Successfully provisioned $CTI_NAME"
+      exit 0
+    else
+      "${KUBECTL[@]}" get cti "$CTI_NAME" -o yaml
+      echo "Failed to provision $CTI_NAME"
+      exit 1
+    fi

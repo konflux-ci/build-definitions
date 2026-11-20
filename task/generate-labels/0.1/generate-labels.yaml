@@ -1,0 +1,117 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  labels:
+    app.kubernetes.io/version: "0.1"
+  annotations:
+    tekton.dev/pipelines.minVersion: "0.12.1"
+    tekton.dev/tags: "konflux"
+  name: generate-labels
+spec:
+  description: |
+    Generate labels based on templates.
+
+    Usage may look like the following.
+
+    > - name: generate-labels
+    >   params:
+    >   - name: label-templates
+    >     value: ["release=$SOURCE_DATE_EPOCH", "build-date=$SOURCE_DATE"]
+
+    The following environment variables are defined for use in label-templates
+
+    * `ACTUAL_DATE` - a date time string containing the time this task runs, formatted +'%Y-%m-%dT%H:%M:%SZ'
+    * `ACTUAL_DATE_EPOCH` - the timestamp at the time this task runs
+    * `SOURCE_DATE` - a date time string containing the provided source timestamp, formatted +'%Y-%m-%dT%H:%M:%SZ'
+    * `SOURCE_DATE_EPOCH` - the timestamp provided as a param meant to represent the timestamp at which the source was last modified
+
+    It is possible to change the default date formats for `SOURCE_DATE` and `ACTUAL_DATE` by setting the task parameters
+    `source-date-format` and `actual-date-format` respectively
+  params:
+  - name: label-templates
+    description: An array of templates that should be rendered and exposed as an array of labels
+    type: array
+  - name: source-date-epoch
+    description: A standardised environment variable for build tools to consume in order to produce reproducible output.
+    default: ""
+  - name: source-date-format
+    default: '%Y-%m-%dT%H:%M:%SZ'
+    description: the date format to apply to SOURCE_DATE
+  - name: actual-date-format
+    default: '%Y-%m-%dT%H:%M:%SZ'
+    description: the date format to apply to ACTUAL_DATE
+  results:
+    - name: labels
+      description: The rendered labels, rendered from the provided templates.
+      type: array
+    - name: actual-date
+      description: The actual date identified by this task. This can be used in other tasks if trying to establish parity between labels and tags.
+      type: string
+    - name: actual-date-epoch
+      description: The epoch of the actual date. This can be used in other tasks if trying to establish parity between labels and tags.
+      type: string
+  steps:
+    - name: render
+      image: quay.io/konflux-ci/task-runner:2.0.0@sha256:4b01fbf98fa7155f5c21443c285f88853864ae7cc66981cf6b543fc6ba16b81b
+      computeResources:
+        requests:
+          memory: 64Mi
+          cpu: 50m
+        limits:
+          memory: 64Mi
+      env:
+      - name: SOURCE_DATE_EPOCH
+        value: "$(params.source-date-epoch)"
+      - name: SOURCE_DATE_FORMAT
+        value: "$(params.source-date-format)"
+      - name: ACTUAL_DATE_FORMAT
+        value: "$(params.actual-date-format)"
+      args:
+      - --templates
+      - $(params.label-templates[*])
+      script: |
+          #!/bin/bash
+
+          templates=()
+          while [[ $# -gt 0 ]]; do
+              case $1 in
+                  --templates)
+                      shift
+                      while [[ $# -gt 0 && $1 != --* ]]; do templates+=("$1"); shift; done
+                      ;;
+                  *)
+                      echo "unexpected argument: $1" >&2
+                      exit 2
+                      ;;
+              esac
+          done
+
+          ACTUAL_DATE_EPOCH=$(date -u +'%s')
+          ACTUAL_DATE=$(date -u --date=@"$ACTUAL_DATE_EPOCH" "+$ACTUAL_DATE_FORMAT")
+
+          if [ "$SOURCE_DATE_EPOCH" == "" ]; then
+            SOURCE_DATE_EPOCH="$ACTUAL_DATE_EPOCH"
+          fi
+          SOURCE_DATE=$(date -u --date=@"$SOURCE_DATE_EPOCH" "+$SOURCE_DATE_FORMAT")
+
+          echo -n "$ACTUAL_DATE" > "$(results.actual-date.path)"
+          echo -n "$ACTUAL_DATE_EPOCH" > "$(results.actual-date-epoch.path)"
+
+          # Export, so that these are available to the subshell below
+          export ACTUAL_DATE
+          export ACTUAL_DATE_EPOCH
+          export SOURCE_DATE
+          export SOURCE_DATE_EPOCH
+
+          printf "[]" > result.json
+
+          export label
+          for template in "${templates[@]}"; do
+            echo "Processing template $template"
+            label=$(echo "$template" | envsubst)
+            echo "Yielding label $label"
+            yq -oj -i '. += [strenv(label)]' result.json
+          done
+
+          echo "Created the following labels:"
+          tee "$(results.labels.path)" < result.json
