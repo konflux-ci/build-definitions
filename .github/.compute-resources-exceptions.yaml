@@ -1,0 +1,33 @@
+exceptions:
+  - path: task/build-paketo-builder-oci-ta/0.2/build-paketo-builder-oci-ta.yaml
+    steps:
+      - use-trusted-artifact
+      - run-script
+      - sbom-syft-generate
+      - prepare-sboms
+      - inject-sbom-and-push
+      - upload-sbom
+  - path: task/build-vm-image/0.2/build-vm-image.yaml
+    steps:
+      - download-sbom
+      - upload-sbom
+  - path: task/build-vm-image/0.3/build-vm-image.yaml
+    steps:
+      - download-sbom
+      - upload-sbom
+  - path: task/modelcar-oci-ta/0.1/modelcar-oci-ta.yaml
+    steps:
+      - build-and-push
+      - sbom-generate
+  - path: task/oci-copy-oci-ta/0.2/oci-copy-oci-ta.yaml
+    steps:
+      - use-trusted-artifact
+  - path: task/opm-render-bundles/0.1/opm-render-bundles.yaml
+    steps:
+      - opm-render-bundles
+  - path: task/package-operator-package-oci-ta/0.1/package-operator-package-oci-ta.yaml
+    steps:
+      - use-trusted-artifact
+  - path: task/verify-source/0.1/verify-source.yaml
+    steps:
+      - slsa-verify
