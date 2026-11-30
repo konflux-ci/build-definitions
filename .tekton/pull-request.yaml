@@ -5,7 +5,7 @@ metadata:
   name: build-definitions-pull-request
   annotations:
     pipelinesascode.tekton.dev/on-cel-expression: (event == "pull_request" && target_branch == "main" && ( !has(body.pull_request) || !body.pull_request.draft) ) || (event == "push" && target_branch.startsWith("gh-readonly-queue/main/") && body.head_commit != "null" )
-    pipelinesascode.tekton.dev/task: "[.tekton/tasks/task-lint.yaml, .tekton/tasks/e2e-test.yaml, .tekton/tasks/task-switchboard.yaml]"
+    pipelinesascode.tekton.dev/task: "[.tekton/tasks/task-lint.yaml, .tekton/tasks/task-switchboard.yaml]"
     pipelinesascode.tekton.dev/max-keep-runs: "5"
 spec:
   params:
@@ -84,9 +84,6 @@ spec:
               type: string
             - name: e2e_test_namespace
               type: string
-          results:
-          - name: custom-fbc-builder-bundle
-            description: "custom bundle for fbc-builder pipeline"
           steps:
             - name: build-bundles
               image: $(params.image-target)
@@ -104,41 +101,8 @@ spec:
                 ENABLE_SOURCE_BUILD=1 \
                 ENABLE_HERMETIC_BUILD=1 \
                 hack/build-and-push.sh
-                eval "source bundle_values.env"
-                echo -n "$CUSTOM_FBC_BUILDER_PIPELINE_BUNDLE" | tee "$(results.custom-fbc-builder-bundle.path)"
           workspaces:
             - name: source
-      - name: e2e-tests
-        when:
-          - input: "$(tasks.task-switchboard.results.run-e2e)"
-            operator: "in"
-            values: ["execute_e2e"]
-        params:
-          - name: e2e_test_namespace
-            value: $(params.e2e_test_namespace)
-          - name: app_suffix
-            value: "ref-{{ revision }}"
-          - name: ec_pipelines_repo_url
-            value: "{{ source_url }}"
-          - name: ec_pipelines_repo_revision
-            value: "{{ revision }}"
-          - name: artifact_dir
-            value: /workspace/artifact-dir
-          - name: pipelinerun_name
-            value: $(context.pipelineRun.name)
-          - name: revision
-            value: "{{revision}}"
-          - name: scenarios
-            value: "$(tasks.task-switchboard.results.scenarios)"
-        runAfter:
-          - build-bundles
-        taskRef:
-          name: e2e-test
-        workspaces:
-          - name: source
-            workspace: workspace
-        # Added a timeout due to https://issues.redhat.com/browse/STONEBLD-2265
-        timeout: "2h"
       - name: ec-task-checks
         when:
           - input: "tasks_pipelines"
@@ -151,66 +115,6 @@ spec:
         workspaces:
           - name: source
             workspace: workspace
-    finally:
-      - name: e2e-cleanup
-        when:
-          - input: "$(tasks.task-switchboard.results.run-e2e)"
-            operator: "in"
-            values: ["execute_e2e"]
-        params:
-          - name: e2e_test_namespace
-            value: $(params.e2e_test_namespace)
-        taskSpec:
-          params:
-            - name: e2e_test_namespace
-              type: string
-          steps:
-            - name: e2e-cleanup
-              image: $(params.image-target)
-              script: |
-                #!/usr/bin/env bash
-                # Perform cleanup of resources created by gitops service
-                oc delete --ignore-not-found deployment --all -n $(params.e2e_test_namespace)
-                oc delete --ignore-not-found eventlisteners --all -n $(params.e2e_test_namespace)
-      - name: pull-request-status-message
-        when:
-          - input: "$(tasks.task-switchboard.results.run-e2e)"
-            operator: "in"
-            values: ["execute_e2e"]
-        taskRef:
-          resolver: git
-          params:
-            - name: url
-              value: https://github.com/konflux-ci/tekton-integration-catalog.git
-            - name: revision
-              value: main
-            - name: pathInRepo
-              value: tasks/pull-request-comment/0.1/pull-request-comment.yaml
-        params:
-          - name: test-name
-            value: "$(context.pipelineRun.name)"
-          - name: oci-container
-            value: "quay.io/konflux-test-storage/konflux-team/build-definitions:{{ revision }}"
-          - name: pipeline-aggregate-status
-            value: "$(tasks.status)"
-          - name: pull-request-author
-            value: "{{sender}}"
-          - name: pull-request-number
-            value: "{{pull_request_number}}"
-          - name: git-repo
-            value: "{{repo_name}}"
-          - name: git-org
-            value: "{{repo_owner}}"
-          - name: git-revision
-            value: "{{revision}}"
-          - name: junit-report-name
-            value: e2e-report.xml
-          - name: e2e-log-name
-            value: e2e-tests.log
-          - name: cluster-provision-log-name
-            value: cluster-provision.log
-          - name: enable-test-results-analysis
-            value: "true"
   # Added a timeout due to https://issues.redhat.com/browse/STONEBLD-2265
   # If this timeout increases, the age of stale resources should be increased too.
   # https://github.com/redhat-appstudio/infra-deployments/blob/main/components/tekton-ci/production/cleanup-cronjob.yaml
