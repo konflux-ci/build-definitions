@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2
+
+### Changed
+
+- Update `ko-builder` image, bumping Go from 1.26.7 to 1.26.10
+
 ## 0.1.1
 
 ### Changed
