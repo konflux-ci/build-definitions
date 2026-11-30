@@ -114,9 +114,11 @@ jobs:
 
       - name: Validate Tekton Tasks Syntax
         if: steps.changed-task-dirs.outputs.any_changed == 'true'
+        env:
+          CHANGED_DIRS: ${{ steps.changed-task-dirs.outputs.all_changed_files }}
         run: |
           cd self
-          ./.github/scripts/check_task_and_pipeline_yamls.sh ${{ steps.changed-task-dirs.outputs.all_changed_files }}
+          ./.github/scripts/check_task_and_pipeline_yamls.sh ${CHANGED_DIRS}
 
       - name: Deploying Konflux
         if: steps.tasks-to-be-tested.outputs.tasklist != ''
