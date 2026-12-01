@@ -12,6 +12,9 @@ spec:
   description: >-
     This task can be used to run enterprise contract checks
   stepTemplate:
+    computeResources:
+      requests:
+        memory: 256Mi
     securityContext:
       # runAsUser is needed because the different images used in this Task run as different users. Ideally,
       # we'd let OpenShift do its thing and set a random UID with a common group ID for *all* containers
@@ -25,9 +28,6 @@ spec:
     image: quay.io/konflux-ci/task-runner:1.8.1
     # per https://kubernetes.io/docs/concepts/containers/images/#imagepullpolicy-defaulting
     # the cluster will set imagePullPolicy to IfNotPresent
-    computeResources:
-      requests:
-        memory: 256Mi
     workingDir: $(workspaces.source.path)/source
     script: |
       #!/bin/bash
@@ -41,9 +41,6 @@ spec:
   - name: validate-all-tasks
     workingDir: "$(workspaces.source.path)/source"
     image: quay.io/conforma/cli:konflux@sha256:975ec70ab2b851a0e4b4c8cc25ba5ac7068504535305fa9d3d0e5cd0dafcbd7d
-    computeResources:
-      requests:
-        memory: 256Mi
     script: |
       set -euo pipefail
 
@@ -58,9 +55,6 @@ spec:
   - name: validate-build-tasks
     workingDir: "$(workspaces.source.path)/source"
     image: quay.io/conforma/cli:konflux@sha256:975ec70ab2b851a0e4b4c8cc25ba5ac7068504535305fa9d3d0e5cd0dafcbd7d
-    computeResources:
-      requests:
-        memory: 256Mi
     script: |
       set -euo pipefail
 
@@ -75,9 +69,6 @@ spec:
   - name: validate-step-actions
     workingDir: "$(workspaces.source.path)/source"
     image: quay.io/conforma/cli:konflux@sha256:975ec70ab2b851a0e4b4c8cc25ba5ac7068504535305fa9d3d0e5cd0dafcbd7d
-    computeResources:
-      requests:
-        memory: 256Mi
     script: |
       #!/bin/bash
       set -euo pipefail
