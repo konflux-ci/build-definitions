@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.4
+
+### Added
+
+- Set `use-trusted-artifact` computeResources to `128Mi`/`50m` (mem req=lim; no `limits.cpu`) on the OCI-TA variant. Fleet analyzer (2026-12-01, 30d) saw ~57 pods / max ~1Mi on `stone-prod-p02`; base `oci-copy` had 0 pods. Floor raised to 128Mi per KONFLUX-14352 epic practice.
+
 ## 0.2.3
 
 ### Fixed

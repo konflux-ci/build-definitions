@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.4
+
+### Changed
+
+- Version bump to stay in sync with `oci-copy-oci-ta` 0.2.4 (`use-trusted-artifact` computeResources floor).
+
 ## 0.2.3
 
 ### Fixed
