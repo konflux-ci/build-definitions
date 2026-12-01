@@ -20,6 +20,13 @@ description: Rules how to write great tekton tasks and pipelines
 - consolidate steps that share the same base image and run sequentially, especially lightweight post-processing steps such as result reporting or artifact uploading
 - when a step only writes a Tekton result value (e.g. `$(results.*.path)`), merge it into the preceding step rather than running a separate container
 
+#### Resource sizing
+- memory limits should maintain at least 10-15% headroom over observed peak usage to absorb variance across clusters and workloads — flag limits with less than 5% headroom as high-risk for OOM kills
+- resource sizing claims in PRs should reference usage data with sufficient sample size (number of clusters, pod count, data retention period) — flag sizing based on a single cluster or less than 7 days of data as low-confidence
+- when `requests` equals `limits` for memory, the pod gets Guaranteed QoS class — confirm this is intentional and that the limit has adequate headroom, since there is no burstable buffer to absorb spikes
+- omitting `limits.cpu` (allowing burst) is generally preferred for build tasks, since CPU throttling can extend build times without saving cluster resources — only set CPU limits when there is a specific scheduling or fairness requirement
+- resource sizing changes should include the data source in the PR description and CHANGELOG entry: analyzer tool used, date of measurement, cluster identifier, and sample size
+
 ## Script
 - if a user hasn't specified otherwise, default script language is bash
 - add the shebang of the script language to the script
