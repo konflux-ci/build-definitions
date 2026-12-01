@@ -22,5 +22,3 @@ oc apply -k $SCRIPTDIR/../pipelines/ -o yaml --dry-run=client | \
   oc apply -f-
 
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/redhat-appstudio/infra-deployments/main/hack/build/setup-namespace.sh)"
-
-[ "$1" == "skip_checks" ] && export SKIP_CHECKS=1
