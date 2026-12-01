@@ -1,7 +1,10 @@
 ---
+# use-trusted-artifact is an additionalStep (not recipe `add:`) so
+# computeResources survive `hack/generate-ta-tasks.sh` / check-ta CI.
+# Analyzer 2026-12-01: 0 pods / 16 clusters / 30d → floor 128Mi/50m.
+# Deleting generator `add: [use-source]` is intentional — that shortcut cannot
+# carry per-step computeResources through regenerate.
 base: ../../package-operator-package/0.1/package-operator-package.yaml
-add:
-  - use-source
 removeWorkspaces:
   - source
 preferStepTemplate: true
@@ -9,3 +12,21 @@ replacements:
   workspaces.source.path: /var/workdir
 regexReplacements:
   "/workspace(/.*)": /var/workdir$1
+addParams:
+  - name: SOURCE_ARTIFACT
+    type: string
+    description: The Trusted Artifact URI pointing to the artifact with
+      the application source code.
+additionalSteps:
+  - at: 0
+    name: use-trusted-artifact
+    image: quay.io/konflux-ci/build-trusted-artifacts:latest@sha256:a03e79860a415ca9ea9a0d6a1e32434d16864eef7cbfa084182569682d908d4e
+    args:
+      - use
+      - $(params.SOURCE_ARTIFACT)=/var/workdir/source
+    computeResources:
+      requests:
+        memory: 128Mi
+        cpu: 50m
+      limits:
+        memory: 128Mi
