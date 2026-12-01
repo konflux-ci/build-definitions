@@ -7,7 +7,7 @@ metadata:
     tekton.dev/pipelines.minVersion: 0.12.1
     tekton.dev/tags: image-build, buildpack, paketo, konflux
   labels:
-    app.kubernetes.io/version: "0.2.1"
+    app.kubernetes.io/version: "0.2.2"
     build.appstudio.redhat.com/build_type: pack
 spec:
   description: |-
@@ -132,6 +132,12 @@ spec:
   steps:
     - name: use-trusted-artifact
       image: quay.io/konflux-ci/build-trusted-artifacts:latest@sha256:4689f88dd253bd1feebf57f1a76a5a751880f739000719cd662bbdc76990a7fd
+      computeResources:
+        requests:
+          memory: 64Mi
+          cpu: 50m
+        limits:
+          memory: 64Mi
       args:
         - use
         - $(params.SOURCE_ARTIFACT)=/var/workdir/source
@@ -139,6 +145,12 @@ spec:
     - args:
         - "$(params.BUILD_ARGS[*])"
       image: quay.io/konflux-ci/task-runner:2.1.0@sha256:c34c933c269e2401bb042fe69e2999cf288331b6586d4f4eca9c845270d9b1f9
+      computeResources:
+        requests:
+          memory: 64Mi
+          cpu: 50m
+        limits:
+          memory: 64Mi
       env:
       - name: HOME
         value: /root
@@ -386,7 +398,7 @@ spec:
           memory: 4Gi
         requests:
           cpu: 500m
-          memory: 1Gi
+          memory: 4Gi
       image: quay.io/konflux-ci/task-runner:1.4.1@sha256:d9feec6f2ce9b10cfb76b45ea14f83b5ed9f231de7d6083291550aebe8eb09ea
       name: sbom-syft-generate
       script: |
@@ -425,7 +437,7 @@ spec:
           memory: 512Mi
         requests:
           cpu: 100m
-          memory: 256Mi
+          memory: 512Mi
       image: quay.io/konflux-ci/sbom-utility-scripts@sha256:fe0dd5de37aee1f8809dc417c7d661bfb3574cf801ef595fb5633a419af5070e
       name: prepare-sboms
       script: |
@@ -461,7 +473,7 @@ spec:
           memory: 4Gi
         requests:
           cpu: "1"
-          memory: 1Gi
+          memory: 4Gi
       image: quay.io/konflux-ci/task-runner:2.1.0@sha256:c34c933c269e2401bb042fe69e2999cf288331b6586d4f4eca9c845270d9b1f9
       name: inject-sbom-and-push
       env:
@@ -560,7 +572,7 @@ spec:
           memory: 512Mi
         requests:
           cpu: 100m
-          memory: 256Mi
+          memory: 512Mi
       image: quay.io/konflux-ci/task-runner:1.4.1@sha256:d9feec6f2ce9b10cfb76b45ea14f83b5ed9f231de7d6083291550aebe8eb09ea
       name: upload-sbom
       script: |
