@@ -15,11 +15,10 @@ spec:
         volumes:
           - name: trusted-ca
             configMap:
-              name: trusted-ca
+              name: build-vm-image-registry-ca
               items:
                 - key: ca-bundle.crt
                   path: ca-bundle.crt
-              optional: true
         steps:
           - name: push-source-without-sbom
             image: quay.io/konflux-ci/task-runner:3.1.2@sha256:e272c1e1c60a4ecc72ff9c8d65bc48da534de6f1ce0d5aba79db3ac532d11c35
@@ -33,6 +32,10 @@ spec:
               set -euo pipefail
 
               SOURCE_IMAGE="registry-service.kind-registry/test-source:test"
+
+              echo "Verifying the Kind registry certificate"
+              curl -fsS --cacert /etc/pki/tls/certs/ca-custom-bundle.crt \
+                https://registry-service.kind-registry/v2/ >/dev/null
 
               echo "Pushing dummy source container image (no SBOM attached)"
               cd /tmp && echo "source-content-cyclonedx-fallback" > source.txt
@@ -74,11 +77,10 @@ spec:
         volumes:
           - name: trusted-ca
             configMap:
-              name: trusted-ca
+              name: build-vm-image-registry-ca
               items:
                 - key: ca-bundle.crt
                   path: ca-bundle.crt
-              optional: true
         steps:
           - name: check-cyclonedx-placeholder
             image: quay.io/konflux-ci/task-runner:3.1.2@sha256:e272c1e1c60a4ecc72ff9c8d65bc48da534de6f1ce0d5aba79db3ac532d11c35
