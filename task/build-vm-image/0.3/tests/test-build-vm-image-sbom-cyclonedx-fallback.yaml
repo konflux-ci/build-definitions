@@ -33,6 +33,10 @@ spec:
 
               SOURCE_IMAGE="registry-service.kind-registry/test-source:test"
 
+              echo "Verifying the Kind registry certificate"
+              curl -fsS --cacert /etc/pki/tls/certs/ca-custom-bundle.crt \
+                https://registry-service.kind-registry/v2/ >/dev/null
+
               echo "Pushing dummy source container image (no SBOM attached)"
               cd /tmp && echo "source-content-cyclonedx-fallback" > source.txt
               oras push --no-tty "${SOURCE_IMAGE}" source.txt
