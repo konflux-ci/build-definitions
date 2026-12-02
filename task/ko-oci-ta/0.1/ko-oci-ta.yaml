@@ -10,7 +10,7 @@ metadata:
     tekton.dev/platforms: linux/amd64,linux/arm64
     tekton.dev/tags: image-build
   labels:
-    app.kubernetes.io/version: "0.1.1"
+    app.kubernetes.io/version: "0.1.2"
     build.appstudio.redhat.com/build_type: ko
 spec:
   description: This Task builds source into a container image using ko.
@@ -219,11 +219,14 @@ spec:
         )
 
         image_pullspec="$(cat "$(results.IMAGE_URL.path)")"
+        image_digest="$(cat "$(results.IMAGE_DIGEST.path)")"
         echo "IMAGE_PULLSPEC=${image_pullspec}"
+        echo "IMAGE_DIGEST=${image_digest}"
 
         mobster_args+=(
           oci-image
           --image-pullspec "${image_pullspec}"
+          --image-digest "${image_digest}"
         )
 
         for ADDITIONAL_BASE_IMAGE in "${ADDITIONAL_BASE_IMAGES[@]}"; do

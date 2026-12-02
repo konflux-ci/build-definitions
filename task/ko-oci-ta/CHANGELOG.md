@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.2
+
+### Fixed
+
+- Pass image digest to Mobster in prepare-sbom step to avoid
+  race conditions in automated digest resolution
+
 ## 0.1.1
 
 ### Changed
