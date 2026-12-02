@@ -43,11 +43,10 @@ spec:
         volumes:
           - name: trusted-ca
             configMap:
-              name: trusted-ca
+              name: build-vm-image-registry-ca
               items:
                 - key: ca-bundle.crt
                   path: ca-bundle.crt
-              optional: true
         steps:
           - name: check-no-sbom
             image: quay.io/konflux-ci/task-runner:3.1.2@sha256:e272c1e1c60a4ecc72ff9c8d65bc48da534de6f1ce0d5aba79db3ac532d11c35
@@ -75,7 +74,7 @@ spec:
 
               echo "=== Check 2: No SBOM attached to disk image ==="
               IMAGE_REF="${IMAGE_URL}@${IMAGE_DIGEST}"
-              if cosign download sbom --allow-insecure-registry "${IMAGE_REF}" > /dev/null 2>&1; then
+              if cosign download sbom "${IMAGE_REF}" > /dev/null 2>&1; then
                 echo "FAIL: SBOM should not be attached when SKIP_SBOM_GENERATION=true" && exit 1
               fi
               echo "PASS: No SBOM attached to disk image"

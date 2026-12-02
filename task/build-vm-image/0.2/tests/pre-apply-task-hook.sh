@@ -15,11 +15,7 @@ export TASK_RUNNER_IMAGE="quay.io/konflux-ci/task-runner:2.0.0@sha256:4b01fbf98f
 # Make the ssh secret optional (it won't exist in kind)
 yq -i '(.spec.volumes[] | select(.name == "ssh")).secret.optional = true' "$TASK_COPY"
 
-# Add trusted-ca volume for kind registry TLS
-yq -i '.spec.volumes += [{"name": "trusted-ca", "configMap": {"name": "trusted-ca", "items": [{"key": "ca-bundle.crt", "path": "ca-bundle.crt"}], "optional": true}}]' "$TASK_COPY"
-
-# Add trusted-ca volumeMount to stepTemplate
-yq -i '.spec.stepTemplate.volumeMounts += [{"name": "trusted-ca", "mountPath": "/etc/pki/tls/certs/ca-custom-bundle.crt", "subPath": "ca-bundle.crt", "readOnly": true}]' "$TASK_COPY"
+bash "${BASH_SOURCE[0]%/*}/../../test-registry-ca.sh" "$TASK_COPY" "$TEST_NS"
 
 # --- Step replacements ---
 
