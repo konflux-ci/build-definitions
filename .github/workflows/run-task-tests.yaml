@@ -43,9 +43,10 @@ jobs:
           CHANGED_DIRS: ${{ steps.changed-task-dirs.outputs.all_changed_files }}
         run: |
           echo "Task Dirs changed in PR: ${CHANGED_DIRS}"
-          # Check if tests dir exists under each task dir
+          # Changes inside tests/ still select the parent task directory.
+          mapfile -t TASK_DIRS < <(printf '%s\n' ${CHANGED_DIRS} | sed 's|/tests$||' | sort -u)
           TASKS_TO_BE_TESTED=()
-          for TASK_DIR in ${CHANGED_DIRS}; do
+          for TASK_DIR in "${TASK_DIRS[@]}"; do
             TESTS_DIR=self/${TASK_DIR}/tests
             if [ ! -d $TESTS_DIR ]; then
               echo "INFO: tests dir does not exist: $TESTS_DIR"
@@ -84,6 +85,10 @@ jobs:
 
       - name: Deploying Dependencies
         if: steps.changed-task-dirs.outputs.any_changed == 'true'
+        env:
+          # deploy-local.sh installs the operator-managed registry. Starting it
+          # here too can leave Zot serving a certificate from the bootstrap CA.
+          SKIP_INTERNAL_REGISTRY: "true"
         run: |
           cd $GITHUB_WORKSPACE/konflux-ci
           ./deploy-deps.sh
@@ -114,6 +119,12 @@ jobs:
         run: |
           cd $GITHUB_WORKSPACE/konflux-ci
           ./scripts/deploy-local.sh
+
+      - name: Wait for the operator-managed registry
+        if: steps.tasks-to-be-tested.outputs.tasklist != ''
+        run: |
+          kubectl -n kind-registry wait --for=condition=Ready certificate/registry-cert --timeout=120s
+          kubectl -n kind-registry rollout status deployment/registry --timeout=120s
 
       - name: List namespaces
         if: steps.tasks-to-be-tested.outputs.tasklist != ''
