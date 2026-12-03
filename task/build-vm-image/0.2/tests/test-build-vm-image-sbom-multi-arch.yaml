@@ -16,11 +16,10 @@ spec:
         volumes:
           - name: trusted-ca
             configMap:
-              name: trusted-ca
+              name: build-vm-image-registry-ca
               items:
                 - key: ca-bundle.crt
                   path: ca-bundle.crt
-              optional: true
         steps:
           - name: push-multiarch-source
             image: quay.io/konflux-ci/task-runner:3.1.2@sha256:e272c1e1c60a4ecc72ff9c8d65bc48da534de6f1ce0d5aba79db3ac532d11c35
@@ -73,15 +72,10 @@ spec:
               # Push the index manifest directly via the registry API
               INDEX_CT="application/vnd.oci.image.index.v1+json"
               REGISTRY="registry-service.kind-registry"
-              curl -fsSL -X PUT \
+              curl -fsSL --cacert /etc/pki/tls/certs/ca-custom-bundle.crt -X PUT \
                 -H "Content-Type: ${INDEX_CT}" \
                 -d @index.json \
-                "https://${REGISTRY}/v2/test-source/manifests/test" \
-                --cacert /etc/pki/tls/certs/ca-custom-bundle.crt || \
-              curl -fsSL -X PUT \
-                -H "Content-Type: ${INDEX_CT}" \
-                -d @index.json \
-                "http://${REGISTRY}/v2/test-source/manifests/test"
+                "https://${REGISTRY}/v2/test-source/manifests/test"
 
               echo "=== Verifying index ==="
               skopeo inspect --raw "docker://${REPO}:test" | jq .
@@ -158,11 +152,10 @@ spec:
         volumes:
           - name: trusted-ca
             configMap:
-              name: trusted-ca
+              name: build-vm-image-registry-ca
               items:
                 - key: ca-bundle.crt
                   path: ca-bundle.crt
-              optional: true
         steps:
           - name: check-sbom
             image: quay.io/konflux-ci/task-runner:3.1.2@sha256:e272c1e1c60a4ecc72ff9c8d65bc48da534de6f1ce0d5aba79db3ac532d11c35
