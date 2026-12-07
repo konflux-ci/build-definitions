@@ -16,9 +16,12 @@ name: Run Task Tests
   merge_group:
     types: [checks_requested]
 
+permissions:
+  contents: read
+
 jobs:
   run-task-tests:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Checkout this Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -30,9 +33,8 @@ jobs:
         id: changed-task-dirs
         uses: tj-actions/changed-files@9426d40962ed5378910ee2e21d5f8c6fcbf2dd96 # v47.0.6
         with:
-          files: |
-            # Any task yaml or script (including its tests) is changed
-            task/**/*.{yaml,sh}
+          files: task/**
+          files_ignore: task/**/*.md
           dir_names: "true"
           path: self
 
@@ -42,20 +44,36 @@ jobs:
         env:
           CHANGED_DIRS: ${{ steps.changed-task-dirs.outputs.all_changed_files }}
         run: |
-          echo "Task Dirs changed in PR: ${CHANGED_DIRS}"
-          # Check if tests dir exists under each task dir
+          echo "INFO: changed directories: ${CHANGED_DIRS}"
+          mapfile -t TASK_ROOTS < <(printf '%s\n' ${CHANGED_DIRS} | cut -d/ -f1-2 | sort -u)
+          echo "INFO: task roots: ${TASK_ROOTS[*]}"
+
           TASKS_TO_BE_TESTED=()
-          for TASK_DIR in ${CHANGED_DIRS}; do
-            TESTS_DIR=self/${TASK_DIR}/tests
-            if [ ! -d $TESTS_DIR ]; then
-              echo "INFO: tests dir does not exist: $TESTS_DIR"
+          for TASK_ROOT in "${TASK_ROOTS[@]}"; do
+            if [ ! -d "self/${TASK_ROOT}" ]; then
+              echo "INFO: ${TASK_ROOT}: deleted by this PR, skipping"
               continue
-            else
-              echo "INFO: tests dir exists for task: $TASK_DIR"
-              TASKS_TO_BE_TESTED+=("$TASK_DIR")
+            fi
+
+            # Find all tests dirs under the task directory.
+            FOUND=0
+            while read -r TESTS_DIR; do
+              FOUND=1
+              TESTED_DIR=$(dirname "${TESTS_DIR#self/}")
+              echo "INFO: ${TASK_ROOT}: found tests in ${TESTED_DIR}/tests"
+              TASKS_TO_BE_TESTED+=("$TESTED_DIR")
+            done < <(find "self/${TASK_ROOT}" -type d -name tests | sort)
+
+            if [ "$FOUND" -eq 0 ]; then
+              echo "INFO: ${TASK_ROOT}: no tests directory, nothing to run"
             fi
           done
-          echo "Tasks with tests: ${TASKS_TO_BE_TESTED[*]}"
+
+          if [ "${#TASKS_TO_BE_TESTED[@]}" -eq 0 ]; then
+            echo "INFO: no tests found, the integration test steps will be skipped"
+          else
+            echo "INFO: tasks to be tested (${#TASKS_TO_BE_TESTED[@]}): ${TASKS_TO_BE_TESTED[*]}"
+          fi
           echo "tasklist=${TASKS_TO_BE_TESTED[*]}" >> $GITHUB_OUTPUT
 
       - name: Install tkn
@@ -68,11 +86,11 @@ jobs:
         with:
           repository: 'konflux-ci/konflux-ci'
           path: konflux-ci
-          ref: d510887fc3f38a8f8f4f4d5540f5b7199d4c7f67
+          ref: cfd121585ddd7f09292ef6e27444ee4d7519f3cb
 
       - name: Create k8s Kind Cluster
         if: steps.changed-task-dirs.outputs.any_changed == 'true'
-        uses: helm/kind-action@06c1ae10762d3b9c1644e7fe69596ae519e015a2 # v1.15.0
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           config: konflux-ci/kind-config.yaml
 
@@ -131,6 +149,6 @@ jobs:
         env:
           TASK_LIST: ${{ steps.tasks-to-be-tested.outputs.tasklist }}
         run: |
-          echo "Tasks to be tested: ${TASK_LIST}"
+          echo "INFO: tasks to be tested: ${TASK_LIST}"
           cd $GITHUB_WORKSPACE/self
           ./.github/scripts/test_tekton_tasks.sh ${TASK_LIST}
