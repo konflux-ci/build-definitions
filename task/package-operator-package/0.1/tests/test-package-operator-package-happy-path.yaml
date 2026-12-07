@@ -77,9 +77,19 @@ spec:
             script: |
               #!/usr/bin/env bash
               set -eu
+              # Kind registry CA is mounted but not in the system trust store.
+              ca_bundle=/etc/pki/tls/certs/ca-custom-bundle.crt
+              if [ -s "$ca_bundle" ]; then
+                cp -f "$ca_bundle" /etc/pki/ca-trust/source/anchors/
+                update-ca-trust
+              fi
+
               mkdir image
               cd image
-              oc image extract "$(params.DST_URL)"
+              # Prefer skopeo (supports --src-tls-verify=false) over oc for Kind TLS.
+              skopeo copy --src-tls-verify=false "docker://$(params.DST_URL)" "dir:./imagedir"
+              layer=$(jq -r '.layers[0].digest' imagedir/manifest.json | sed 's/sha256://')
+              tar -xf "imagedir/${layer}"
               [ -f package/manifest.yaml ]
               echo "Package contents verified"
 
