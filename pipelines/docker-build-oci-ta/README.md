@@ -101,7 +101,7 @@ This pipeline is pushed as a Tekton bundle to [quay.io](https://quay.io/reposito
 |YUM_REPOS_D_SRC| Path in the git repository in which yum repository files are stored| repos.d| |
 |YUM_REPOS_D_TARGET| Target path on the container in which yum repository files should be made available| /etc/yum.repos.d| |
 |caTrustConfigMapKey| The name of the key in the ConfigMap that contains the CA bundle data.| ca-bundle.crt| |
-|caTrustConfigMapName| The name of the ConfigMap to read CA bundle data from.| trusted-ca| |
+|caTrustConfigMapName| The name of the ConfigMap to read CA bundle data from. The CA bundle is also made available to the build with 'buildah build --secret' at /run/secrets/trusted-ca.| trusted-ca| |
 ### clair-scan:0.3 task parameters
 |name|description|default value|already set by|
 |---|---|---|---|

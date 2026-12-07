@@ -84,7 +84,7 @@ spec:
     default: ""
   - name: caTrustConfigMapName
     type: string
-    description: The name of the ConfigMap to read CA bundle data from.
+    description: The name of the ConfigMap to read CA bundle data from. The CA bundle is also made available to the build with 'buildah build --secret' at /run/secrets/trusted-ca.
     default: trusted-ca
   - name: caTrustConfigMapKey
     type: string
@@ -882,6 +882,11 @@ spec:
           echo "Adding the secret ${ADDITIONAL_SECRET}/${filename} to the build, available at /run/secrets/${ADDITIONAL_SECRET}/${filename}"
           BUILDAH_ARGS+=("--secret=id=${ADDITIONAL_SECRET}/${filename},src=$ADDITIONAL_SECRET_TMP/${filename}")
         done < <(find $ADDITIONAL_SECRET_TMP -maxdepth 1 -type f -exec basename {} \;)
+      fi
+
+      if [ -f "$ca_bundle" ]; then
+        echo "Adding the CA bundle to the build, available at /run/secrets/trusted-ca"
+        BUILDAH_ARGS+=("--secret=id=trusted-ca,src=$ca_bundle")
       fi
 
       # Prevent ShellCheck from giving a warning because 'image' is defined and 'IMAGE' is not.
