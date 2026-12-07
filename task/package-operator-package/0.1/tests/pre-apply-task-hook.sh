@@ -2,9 +2,9 @@
 set -euo pipefail
 
 # Patches package-operator-package for Kind RTT.
-# kubectl-package pushes Docker-schema manifests that zot rejects
-# (MANIFEST_INVALID). Mock build/sbom steps with buildah/oras so the
-# pipeline wiring and verify step still run against the Kind registry.
+# kubectl-package pushes Docker manifests that zot rejects
+# (MANIFEST_INVALID). Mock build/sbom steps so the pipeline wiring
+# and verify step still run against the Kind registry.
 
 TASK_COPY="$1"
 # TEST_NS="$2"  # unused
@@ -19,24 +19,49 @@ yq -i '
   ]
 ' "$TASK_COPY"
 
-# Replace build-pkg: push a minimal OCI image with package/manifest.yaml + label
+# Replace build-pkg: assemble a tiny OCI image with skopeo (no buildah unshare)
+# containing package/manifest.yaml and the expected OCI label.
 export MOCK_BUILD_SCRIPT='#!/bin/bash
 set -eu -o pipefail
 
 echo "mock: building minimal package image for ${DST_URL}"
-mkdir -p /tmp/mock-pkg/package
-cat > /tmp/mock-pkg/package/manifest.yaml <<EOF
+workdir=$(mktemp -d)
+mkdir -p "${workdir}/rootfs/package" "${workdir}/oci"
+cat > "${workdir}/rootfs/package/manifest.yaml" <<EOF
 apiVersion: manifests.package-operator.run/v1alpha1
 kind: PackageManifest
 metadata:
   name: test-stub
 EOF
 
-ctr=$(buildah --storage-driver vfs from scratch)
-buildah --storage-driver vfs copy "$ctr" /tmp/mock-pkg/package /package
-buildah --storage-driver vfs config --label test-label=test-value "$ctr"
-buildah --storage-driver vfs commit "$ctr" "localhost/mock-pko:test"
-buildah --storage-driver vfs push --tls-verify=false "localhost/mock-pko:test" "docker://${DST_URL}"
+# Tar the rootfs as a single layer and wrap as an OCI image via skopeo.
+tar -C "${workdir}/rootfs" -cf "${workdir}/layer.tar" .
+layer_digest=$(sha256sum "${workdir}/layer.tar" | awk "{print \$1}")
+layer_size=$(wc -c < "${workdir}/layer.tar" | tr -d " ")
+mkdir -p "${workdir}/oci/blobs/sha256"
+cp "${workdir}/layer.tar" "${workdir}/oci/blobs/sha256/${layer_digest}"
+
+# Minimal OCI config with the label verify checks for.
+cat > "${workdir}/config.json" <<EOF
+{"architecture":"amd64","os":"linux","config":{"Labels":{"test-label":"test-value"}},"rootfs":{"type":"layers","diff_ids":["sha256:${layer_digest}"]},"history":[{"created_by":"mock package-operator RTT"}]}
+EOF
+config_digest=$(sha256sum "${workdir}/config.json" | awk "{print \$1}")
+config_size=$(wc -c < "${workdir}/config.json" | tr -d " ")
+cp "${workdir}/config.json" "${workdir}/oci/blobs/sha256/${config_digest}"
+
+cat > "${workdir}/manifest.json" <<EOF
+{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:${config_digest}","size":${config_size}},"layers":[{"mediaType":"application/vnd.oci.image.layer.v1.tar","digest":"sha256:${layer_digest}","size":${layer_size}}]}
+EOF
+manifest_digest=$(sha256sum "${workdir}/manifest.json" | awk "{print \$1}")
+manifest_size=$(wc -c < "${workdir}/manifest.json" | tr -d " ")
+cp "${workdir}/manifest.json" "${workdir}/oci/blobs/sha256/${manifest_digest}"
+
+cat > "${workdir}/oci/index.json" <<EOF
+{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:${manifest_digest}","size":${manifest_size}}]}
+EOF
+echo '{"imageLayoutVersion":"1.0.0"}' > "${workdir}/oci/oci-layout"
+
+skopeo copy --dest-tls-verify=false "oci:${workdir}/oci" "docker://${DST_URL}"
 
 digest=$(skopeo inspect --tls-verify=false "docker://${DST_URL}" | jq -r .Digest)
 echo "mock: pushed ${DST_URL}@${digest}"
@@ -55,7 +80,8 @@ yq -i '
       {"name": "SRC_PATH", "value": "$(params.SRC_PATH)"},
       {"name": "INSECURE_REGISTRY", "value": "true"}
     ],
-    "computeResources": {"limits": {"memory": "512Mi"}, "requests": {"cpu": "50m", "memory": "512Mi"}},
+    "computeResources": {"limits": {"memory": "256Mi"}, "requests": {"cpu": "50m", "memory": "256Mi"}},
+    "securityContext": {"runAsUser": 0, "runAsNonRoot": false},
     "script": strenv(MOCK_BUILD_SCRIPT)
   }
 ' "$TASK_COPY"
