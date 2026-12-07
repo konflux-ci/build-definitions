@@ -11,6 +11,15 @@ If that's not something you ever plan to do, consider removing this section.
 
 *Nothing yet.*
 
+## 0.9.5
+
+### Added
+
+- The CA bundle from the `caTrustConfigMapName` ConfigMap is now made available to the
+  build as the `trusted-ca` secret. Use it in a Containerfile with e.g.
+  `RUN --mount=type=secret,id=trusted-ca,target=/etc/pki/ca-trust/source/anchors/trusted-ca.crt update-ca-trust && ...`
+  so that `RUN` instructions can trust servers signed by a custom CA.
+
 ## 0.9.4
 
 ### Fixed
