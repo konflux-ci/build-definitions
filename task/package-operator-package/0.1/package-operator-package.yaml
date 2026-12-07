@@ -91,7 +91,13 @@ spec:
         esac
       done
 
-      digest=$(kubectl-package build --tag "$DST_URL" --push "${label_args[@]}" . --output-format digest)
+      # INSECURE_REGISTRY is only set for task tests (see pre-apply-task-hook.sh)
+      insecure_args=()
+      if [ "${INSECURE_REGISTRY:-false}" = "true" ]; then
+        insecure_args+=(--insecure)
+      fi
+
+      digest=$(kubectl-package build --tag "$DST_URL" --push "${insecure_args[@]}" "${label_args[@]}" . --output-format digest)
       echo -n "$digest" > "$(results.IMAGE_DIGEST.path)"
       echo -n "$DST_URL" > "$(results.IMAGE_URL.path)"
       echo -n "$DST_URL@$digest" > "$(results.IMAGE_REF.path)"
@@ -142,8 +148,15 @@ spec:
       # Pre-select the correct credentials to work around cosign not supporting the containers-auth.json spec
       mkdir -p /tmp/auth && select-oci-auth "$(cat "$(results.IMAGE_REF.path)")" > /tmp/auth/config.json
       export DOCKER_CONFIG=/tmp/auth
+
+      # INSECURE_REGISTRY is only set for task tests (see pre-apply-task-hook.sh)
+      COSIGN_TLS_OPTS=()
+      if [ "${INSECURE_REGISTRY:-false}" = "true" ]; then
+        COSIGN_TLS_OPTS=(--allow-insecure-registry)
+      fi
+
       echo "Pushing sbom to registry"
-      if ! retry cosign attach sbom --sbom sbom.json --type spdx "$(cat "$(results.IMAGE_REF.path)")"
+      if ! retry cosign attach sbom "${COSIGN_TLS_OPTS[@]}" --sbom sbom.json --type spdx "$(cat "$(results.IMAGE_REF.path)")"
       then
           echo "Failed to push sbom to registry"
           exit 1
@@ -156,4 +169,4 @@ spec:
 
       # The SBOM_BLOB_URL is created by `cosign attach sbom`.
       echo -n "${sbom_repo}@sha256:${sbom_digest}" > "$(results.SBOM_BLOB_URL.path)"
-      cosign attach sbom --sbom sbom.json --type spdx "$DST_URL"
+      cosign attach sbom "${COSIGN_TLS_OPTS[@]}" --sbom sbom.json --type spdx "$DST_URL"
