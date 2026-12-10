@@ -49,3 +49,38 @@ Follow [ADR 0054 – Start versioning Tekton Tasks responsibly](https://github.c
 ### Variant tasks
 - When a change applies to multiple variant tasks, apply the same version bump and changelog update to each affected variant (e.g., `git-clone`, `git-clone-oci-ta`, and `git-clone-oci-ta-min`).
 - Differences between variants can sometimes be warranted in changelog content, but version numbers must always match across all variants of the same task.
+
+## Trusted Artifact recipe patterns
+
+### `add:` shortcut limitations
+- The `add: [use-source]` shortcut in `recipe.yaml` only sets `Name`, `Image`, `Args`, and `VolumeMounts` on the generated step (see `ta.go`).
+- The `add: [create-source]` shortcut additionally sets `Env` (hardcoded `IMAGE_EXPIRES_AFTER`) and `ComputeResources` (1 CPU / 3Gi memory) beyond those four fields.
+- Fields like `securityContext` and `workingDir` are not supported through either shortcut path.
+
+### When to use `additionalSteps`
+- When a TA step needs per-step fields beyond what the `add:` shortcut supports (e.g., custom `computeResources` for `use-source`), replace the `add:` entry with an equivalent `additionalSteps` entry at position 0 (for `use-source`) or at the end (for `create-source`).
+- The step must include all fields the `add:` shortcut would have set (`name`, `image`, `args`, and for `create-source` also `env` and `computeResources`).
+- Example:
+
+```yaml
+additionalSteps:
+  - at: 0
+    name: use-trusted-artifact
+    image: quay.io/konflux-ci/build-trusted-artifacts:latest@sha256:<digest>
+    args:
+      - use
+      - $(params.SOURCE_ARTIFACT)=/var/workdir/source
+    computeResources:
+      requests:
+        memory: 128Mi
+        cpu: 50m
+      limits:
+        memory: 128Mi
+```
+
+### Image digest maintenance
+- `recipe.yaml` images are automatically updated by Renovate via the `recipe-files` regex manager in `renovate.json`.
+- After switching to `additionalSteps`, verify that the image reference uses a pinned digest (e.g., `image@sha256:...`) so Renovate can track it.
+
+### Params migration when removing `add:` entries
+- When removing `add: [use-source]`, ensure the corresponding artifact parameter (e.g., `SOURCE_ARTIFACT`) is added to the recipe's `addParams` list, since the `add:` path auto-injects it.
