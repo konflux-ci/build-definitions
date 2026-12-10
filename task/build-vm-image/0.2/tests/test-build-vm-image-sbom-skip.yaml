@@ -17,7 +17,7 @@ spec:
         - name: PLATFORM
           value: linux/amd64
         - name: OUTPUT_IMAGE
-          value: registry-service.kind-registry/test-disk-image:latest
+          value: registry-service.kind-registry/test-disk-image-skip:latest
         - name: SOURCE_ARTIFACT
           value: unused
         - name: IMAGE_TYPE
@@ -43,11 +43,10 @@ spec:
         volumes:
           - name: trusted-ca
             configMap:
-              name: trusted-ca
+              name: build-vm-image-registry-ca
               items:
                 - key: ca-bundle.crt
                   path: ca-bundle.crt
-              optional: true
         steps:
           - name: check-no-sbom
             image: quay.io/konflux-ci/task-runner:3.1.2@sha256:e272c1e1c60a4ecc72ff9c8d65bc48da534de6f1ce0d5aba79db3ac532d11c35

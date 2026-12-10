@@ -9,7 +9,21 @@ When you make changes without bumping the version right away, document them here
 If that's not something you ever plan to do, consider removing this section.
 -->
 
-*Nothing yet.*
+### Fixed
+
+- Align `download-sbom` / `upload-sbom` `requests.memory` with `limits.memory` (256Mi) on 0.2 and 0.3 for KONFLUX-14352 / KONFLUX-16150 policy compliance (`requests.memory == limits.memory`).
+
+## 0.3.4
+
+### Fixed
+
+- Add the build-time `org.opencontainers.image.created` annotation to every disk-image child artifact manifest, allowing release-service to resolve `{{ timestamp }}` even though the artifact config is empty.
+
+## 0.3.3
+
+### Fixed
+
+- The SBOM tests mount the Kind registry's issuing CA and verify TLS. The SBOM steps no longer need the test-only `INSECURE_REGISTRY` switch.
 
 ## 0.3.2
 

@@ -1,7 +1,10 @@
 ---
+# use-trusted-artifact is an additionalStep (not recipe `add:`) so
+# computeResources survive `hack/generate-ta-tasks.sh` / check-ta CI.
+# Analyzer 2026-12-01: 57 pods / stone-prod-p02 / ~1.6d; max ~1Mi → floor 128Mi/50m.
+# Deleting generator `add: [use-source]` is intentional — that shortcut cannot
+# carry per-step computeResources through regenerate.
 base: ../../oci-copy/0.2/oci-copy.yaml
-add:
-  - use-source
 addParams:
   - name: IMAGE_EXPIRES_AFTER
     description: Delete image tag after specified time. Empty means to keep
@@ -9,9 +12,26 @@ addParams:
       hours, days, and weeks, respectively.
     type: string
     default: ""
+  - name: SOURCE_ARTIFACT
+    type: string
+    description: The Trusted Artifact URI pointing to the artifact with
+      the application source code.
 removeWorkspaces:
   - source
 replacements:
   workspaces.source.path: /var/workdir
 regexReplacements:
   "/workspace(/.*)": /var/workdir$1
+additionalSteps:
+  - at: 0
+    name: use-trusted-artifact
+    image: quay.io/konflux-ci/build-trusted-artifacts:latest@sha256:7b4f5bbf8b8aa663beaf18bfef4fd16ba1cb5ce846d1fc776a64b312c52ee28c
+    args:
+      - use
+      - $(params.SOURCE_ARTIFACT)=/var/workdir/source
+    computeResources:
+      requests:
+        memory: 128Mi
+        cpu: 50m
+      limits:
+        memory: 128Mi

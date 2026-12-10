@@ -17,15 +17,18 @@ spec:
         value: dbcfde1e37c6773ec51ff3620f1a9d2c3d07a99d
       - name: subdirectory
         value: source
+      # package-operator fixtures include outside-pointing symlinks; 0.2.4 defaults enableSymlinkCheck=true
+      - name: enableSymlinkCheck
+        value: "false"
       taskRef:
-        resolver: git
+        resolver: bundles
         params:
-          - name: url
-            value: https://github.com/konflux-ci/build-definitions.git
-          - name: revision
-            value: main
-          - name: pathInRepo
-            value: task/git-clone/0.1/git-clone.yaml
+          - name: bundle
+            value: quay.io/konflux-ci/tekton-catalog/task-git-clone:0.2.6@sha256:56435c615ec932ce7a9e0adef192fba8e7b44d3470807aff7679997cb9e6bcdc
+          - name: name
+            value: git-clone
+          - name: kind
+            value: task
       workspaces:
         - name: output
           workspace: tests-workspace
@@ -74,9 +77,19 @@ spec:
             script: |
               #!/usr/bin/env bash
               set -eu
+              # Kind registry CA is mounted but not in the system trust store.
+              ca_bundle=/etc/pki/tls/certs/ca-custom-bundle.crt
+              if [ -s "$ca_bundle" ]; then
+                cp -f "$ca_bundle" /etc/pki/ca-trust/source/anchors/
+                update-ca-trust
+              fi
+
               mkdir image
               cd image
-              oc image extract "$(params.DST_URL)"
+              # Prefer skopeo (supports --src-tls-verify=false) over oc for Kind TLS.
+              skopeo copy --src-tls-verify=false "docker://$(params.DST_URL)" "dir:./imagedir"
+              layer=$(jq -r '.layers[0].digest' imagedir/manifest.json | sed 's/sha256://')
+              tar -xf "imagedir/${layer}"
               [ -f package/manifest.yaml ]
               echo "Package contents verified"
 
