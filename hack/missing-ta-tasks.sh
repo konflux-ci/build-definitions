@@ -17,9 +17,9 @@ emit() {
   file="$2"
   msg="$3"
   if [ "${GITHUB_ACTIONS:-false}" == "true" ]; then
-    printf "::${kind} file=%s,line=1,col=0::%s\n" "${file}" "${msg}"
+    printf "::%s file=%s,line=1,col=0::%s\n" "${kind}" "${file}" "${msg}"
   else
-    printf "${kind@U}: \033[1m%s\033[0m %s\n" "${file}" "${msg}"
+    printf "%s: \033[1m%s\033[0m %s\n" "${kind@U}" "${file}" "${msg}"
   fi
 }
 
