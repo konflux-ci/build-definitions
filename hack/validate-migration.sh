@@ -25,11 +25,12 @@ SCRIPTDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 cd "$SCRIPTDIR/.." || exit 1
 unset SCRIPTDIR
 
-declare -r BUILD_PIPELINE_CONFIG=https://raw.githubusercontent.com/redhat-appstudio/infra-deployments/refs/heads/main/components/build-service/base/build-pipeline-config/build-pipeline-config.yaml
+declare -r BUILD_PIPELINE_CONFIG=https://raw.githubusercontent.com/konflux-ci/konflux-ci/main/operator/upstream-kustomizations/build-service/core/build-pipeline-config.yaml
 declare -r LABEL_TASK_VERSION=app.kubernetes.io/version
 
 WORK_DIR=$(mktemp -d --suffix=-validate-migrations)
 declare -r WORK_DIR
+trap 'rm -rf "$WORK_DIR"' EXIT
 
 : "${DEFAULT_BRANCH:=main}"
 declare -r DEFAULT_BRANCH
@@ -61,7 +62,6 @@ wrapped_diff() {
 
 
 prepare_pipelines() {
-    local -a pl_names_in_config
     local pushed_pipelines
 
     mkdir -p "${WORK_DIR}/pipelines/pushed"
@@ -72,7 +72,6 @@ prepare_pipelines() {
     )
 
     while read -r pl_name pl_bundle; do
-        pl_names_in_config+=("$pl_name")
         pl_file="${WORK_DIR}/pipelines/pushed/${pl_name}.yaml"
         info "fetch pipeline $pl_name from bundle $pl_bundle -> $pl_file"
         tkn bundle list "$pl_bundle" pipeline "$pl_name" -o yaml >"$pl_file"
@@ -169,11 +168,7 @@ check_apply_on_pipelines() {
 # Run shellcheck against the given migration file without rules customization.
 # Developers could write inline shellcheck rules.
 check_pass_shellcheck() {
-    local -r migration_file=$1
-    if shellcheck -s bash "$migration_file"; then
-        return 0
-    fi
-    return 1
+    shellcheck -s bash "$1"
 }
 
 # Determine if a task is a normal task. 0 returns if it is, otherwise 1 is returned.
